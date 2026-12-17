@@ -1,0 +1,15 @@
+{
+  "appId": "com.dystoffline.mobilecutpro",
+  "appName": "Mobile Cut Pro",
+  "webDir": "dist",
+  "bundledWebRuntime": false,
+  "android": {
+    "backgroundColor": "#0D0D0F",
+    "allowMixedContent": false,
+    "captureInput": true,
+    "webContentsDebuggingEnabled": true
+  },
+  "server": {
+    "androidScheme": "https"
+  }
+}
