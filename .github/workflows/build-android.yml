@@ -1,0 +1,102 @@
+name: Build Mobile Cut Pro Android (APK + AAB + Keystore)
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+    inputs:
+      admob_app_id:
+        description: 'AdMob App ID (Test ID by default. Switch to ca-app-pub-1635608292099840~2514062121 for live)'
+        required: false
+        default: 'ca-app-pub-3940256099942544~3347511713'
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Auto-extract zip bundle if uploaded as mobile-cut-pro-github.zip
+        run: |
+          if [ -f "mobile-cut-pro-github.zip" ] && [ ! -f "package.json" ]; then
+            echo "Extracting mobile-cut-pro-github.zip..."
+            unzip -o mobile-cut-pro-github.zip
+            if [ -d "mobile-cut-pro" ] && [ ! -f "package.json" ]; then
+              cp -rn mobile-cut-pro/* . || true
+              cp -rn mobile-cut-pro/.[^.]* . 2>/dev/null || true
+            fi
+          fi
+          ls -la
+
+      - name: Setup Node.js 20
+        uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: Setup Java 17 (Temurin)
+        uses: actions/setup-java@v4
+        with:
+          distribution: 'temurin'
+          java-version: '17'
+
+      - name: Install npm dependencies
+        run: npm install --no-audit --no-fund
+
+      - name: Download & bundle offline Indian + English fonts
+        run: node scripts/download-fonts.mjs || echo "Font download partial fallback OK"
+
+      - name: Build Vite web app
+        run: npm run build
+
+      - name: Add Android platform & sync Capacitor
+        run: |
+          rm -rf android
+          npx cap add android
+          npx cap sync android
+
+      - name: Inject Native GallerySaver & MobileCutAds plugins + Manifest + Gradle
+        env:
+          ADMOB_APP_ID: ${{ github.event.inputs.admob_app_id || 'ca-app-pub-3940256099942544~3347511713' }}
+        run: node scripts/configure-android.mjs
+
+      - name: Generate Release Keystore (if not provided via secrets)
+        run: |
+          mkdir -p signing
+          if [ ! -f signing/mobilecutpro-release.jks ]; then
+            keytool -genkeypair -v \
+              -keystore signing/mobilecutpro-release.jks \
+              -alias mobilecutpro \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass MobileCutPro2026 -keypass MobileCutPro2026 \
+              -dname "CN=Mobile Cut Pro, OU=Apps, O=DystOffline Studio, L=Hyderabad, ST=Telangana, C=IN"
+          fi
+
+      - name: Build Debug APK + Signed Release APK + Signed AAB
+        working-directory: android
+        run: |
+          chmod +x gradlew
+          ./gradlew assembleDebug --no-daemon
+          ./gradlew assembleRelease bundleRelease --no-daemon \
+            -Pandroid.injected.signing.store.file=$GITHUB_WORKSPACE/signing/mobilecutpro-release.jks \
+            -Pandroid.injected.signing.store.password=MobileCutPro2026 \
+            -Pandroid.injected.signing.key.alias=mobilecutpro \
+            -Pandroid.injected.signing.key.password=MobileCutPro2026
+
+      - name: Collect output artifacts
+        run: |
+          mkdir -p outputs
+          cp android/app/build/outputs/apk/debug/app-debug.apk outputs/MobileCutPro-debug.apk
+          cp android/app/build/outputs/apk/release/app-release.apk outputs/MobileCutPro-release.apk || true
+          cp android/app/build/outputs/bundle/release/app-release.aab outputs/MobileCutPro-release.aab || true
+          cp signing/mobilecutpro-release.jks outputs/mobilecutpro-release.jks
+          ls -lh outputs/
+
+      - name: Upload APK, AAB & Keystore Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: MobileCutPro-Android-Release
+          path: outputs/*
+          retention-days: 30
